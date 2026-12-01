@@ -1,9 +1,13 @@
 """Motor principal del juego.
 
-Este modulo conecta Pygame, Pymunk, los controladores y las entidades.
-Mantiene el estado de partida y ejecuta el bucle principal.
+Este modulo conecta Pygame, Pymunk, los controladores, los assets y las
+entidades. Mantiene el estado de partida y ejecuta el bucle principal.
 """
 
+from array import array
+import math
+from pathlib import Path
+import random
 import sys
 
 import pygame
@@ -13,19 +17,86 @@ from config import (
   ALTO,
   ANCHO,
   ASTEROIDE,
+  BOLA_FUEGO,
   CAT_PARED,
   CAT_PROYECTIL,
+  COOLDOWN_CONTACTO_INVENCIBLE_BOSS,
   DT,
   FPS,
+  MUSICA_FONDO,
   NAVE,
   PARED,
   POWERUP,
   PROYECTIL,
+  VOLUMEN_EXPLOSION_BOSS,
+  VOLUMEN_HITMARKER,
+  VOLUMEN_MUSICA,
 )
+from core.assets import AssetManager
+from core.spawner import Spawner
+from entities.bola_fuego import BolaFuego
 from entities.nave import Nave
 from entities.powerup import PowerUp, TipoPowerUp
-from core.spawner import Spawner
 from ui.hud import HUD
+
+
+def _crear_sfx_hitmarker() -> pygame.mixer.Sound | None:
+  """Sonido corto y seco estilo hitmarker de Call of Duty (~55 ms)."""
+  init_info = pygame.mixer.get_init()
+  if init_info is None:
+    return None
+  sr, _fmt, ch = init_info
+  total = int(sr * 0.055)
+  rng = random.Random(1337)
+  buf = array("h")
+  prev = 0.0
+  for i in range(total):
+    t = i / sr
+    ataque = min(1.0, t / 0.001)
+    clic = (
+      math.sin(math.tau * 2950.0 * t) * 0.55
+      + math.sin(math.tau * 4850.0 * t) * 0.35
+    ) * (math.exp(-t / 0.0085) + (0.45 * math.exp(-(t - 0.007) / 0.009) if t >= 0.007 else 0.0))
+    cuerpo = math.sin(math.tau * (420.0 - 220.0 * min(1.0, t / 0.018)) * t) * math.exp(-t / 0.011) * 0.42
+    blanco = rng.uniform(-1.0, 1.0)
+    ruido = (blanco - prev * 0.72) * math.exp(-t / 0.0055) * 0.48
+    prev = blanco
+    v = int(max(-1.0, min(1.0, ataque * (clic + cuerpo + ruido) * 0.85)) * 32767)
+    buf.extend((v, v) if ch == 2 else (v,))
+  sonido = pygame.mixer.Sound(buffer=buf.tobytes())
+  sonido.set_volume(VOLUMEN_HITMARKER)
+  return sonido
+
+
+def _crear_sfx_explosion_boss() -> pygame.mixer.Sound | None:
+  """Explosion grave y suave al derrotar un Asteroide Boss (~1.0 s)."""
+  init_info = pygame.mixer.get_init()
+  if init_info is None:
+    return None
+  sr, _fmt, ch = init_info
+  duracion = 1.0
+  total = int(sr * duracion)
+  rng = random.Random(2026)
+  buf = array("h")
+  fase = lp1 = lp2 = 0.0
+  for i in range(total):
+    t = i / sr
+    progreso = t / duracion
+    ataque = min(1.0, t / 0.022)
+    fase += math.tau * (30.0 + 80.0 * math.exp(-t / 0.24)) / sr
+    sub = math.sin(fase) * math.exp(-t / 0.38) * 0.62
+    blanco = rng.uniform(-1.0, 1.0)
+    alfa = 0.14 * (1.0 - 0.78 * progreso) + 0.02
+    lp1 += alfa * (blanco - lp1)
+    lp2 += alfa * (lp1 - lp2)
+    muestra = math.tanh(ataque * (sub + lp2 * 2.6 * math.exp(-t / 0.42) * 0.55) * 1.15) * 0.85
+    if progreso > 0.85:
+      muestra *= (1.0 - progreso) / 0.15
+    v = int(max(-1.0, min(1.0, muestra)) * 32767)
+    buf.extend((v, v) if ch == 2 else (v,))
+  sonido = pygame.mixer.Sound(buffer=buf.tobytes())
+  sonido.set_volume(VOLUMEN_EXPLOSION_BOSS)
+  return sonido
 
 
 class Juego:
@@ -38,27 +109,57 @@ class Juego:
     self.screen = pygame.display.set_mode((self.ancho, self.alto))
     pygame.display.set_caption("Space Centinel")
     self.clock = pygame.time.Clock()
-    self.fuente = pygame.font.SysFont("Arial", 28)
+    self.fuente = pygame.font.SysFont("Arial", 26)
+    self.fuente_grande = pygame.font.SysFont("Arial", 42, bold=True)
     self.hud = HUD(self.fuente)
+    self.assets = AssetManager()
+    self.sfx_hitmarker = _crear_sfx_hitmarker()
+    self.sfx_explosion_boss = _crear_sfx_explosion_boss()
+    self.ruta_musica = Path(__file__).resolve().parent.parent / MUSICA_FONDO
+    self.estrellas = self._crear_estrellas()
 
     self.space = pymunk.Space()
     # La gravedad cero permite trayectorias puramente controladas por velocidad.
     self.space.gravity = (0, 0)
-    self.nave = Nave(self.space)
+    self.nave = Nave(self.space, assets=self.assets)
     self.asteroides = []
     self.proyectiles = []
+    self.bolas_fuego: list[BolaFuego] = []
     self.powerups: list[PowerUp] = []
     self.poderes_pendientes: list[TipoPowerUp] = []
+    self.particulas: list[dict] = []
     self._crear_paredes()
     self.spawner = Spawner()
     self.game_over = False
-    self.tiempo_inicio = pygame.time.get_ticks()
+    self.puntuacion = 0
+    self.mejor_puntuacion = 0
     self.tiempo_final = 0.0
-    # El callback recibe cada choque nuevo entre collision_type 1 y 2.
+
+    # Registro de callbacks de colision de Pymunk.
     self.space.on_collision(NAVE, ASTEROIDE, begin=self.al_chocar)
     self.space.on_collision(PROYECTIL, ASTEROIDE, begin=self.al_disparar_asteroide)
     self.space.on_collision(PROYECTIL, PARED, begin=self.al_rebotar_pared)
     self.space.on_collision(NAVE, POWERUP, begin=self.al_recoger_powerup)
+    self.space.on_collision(NAVE, BOLA_FUEGO, begin=self.al_chocar_bola_fuego)
+
+  def _crear_estrellas(self, cantidad: int = 75) -> list[tuple[int, int, int, tuple[int, int, int]]]:
+    """Genera un fondo estelar ligero para dar profundidad y contraste."""
+    rng = random.Random(42)
+    paleta = (
+      (145, 165, 205),
+      (190, 210, 240),
+      (235, 240, 255),
+      (220, 205, 175),
+    )
+    return [
+      (
+        rng.randint(0, self.ancho - 1),
+        rng.randint(0, self.alto - 1),
+        1 if rng.random() < 0.78 else 2,
+        rng.choice(paleta),
+      )
+      for _ in range(cantidad)
+    ]
 
   def _crear_paredes(self) -> None:
     """Crea limites que solo reciben colisiones de proyectiles con rebote."""
@@ -81,19 +182,84 @@ class Juego:
       self.paredes.append(pared)
     self.space.add(*self.paredes)
 
+  def _crear_particulas(
+    self,
+    posicion: tuple[float, float],
+    cantidad: int = 8,
+    colores: tuple[tuple[int, int, int], ...] = ((255, 200, 95), (255, 120, 65), (210, 220, 235)),
+    velocidad_max: float = 150.0,
+    vida_max: float = 0.35,
+  ) -> None:
+    x, y = posicion
+    for _ in range(cantidad):
+      angulo = random.uniform(0.0, math.tau)
+      vel = random.uniform(velocidad_max * 0.3, velocidad_max)
+      self.particulas.append(
+        {
+          "x": x,
+          "y": y,
+          "vx": math.cos(angulo) * vel,
+          "vy": math.sin(angulo) * vel,
+          "vida": vida_max,
+          "vida_max": vida_max,
+          "radio": random.randint(2, 4),
+          "color": random.choice(colores),
+        }
+      )
+
+  def _registrar_eliminacion(self, entidad) -> None:
+    """Suma puntuacion y genera particulas al destruir un asteroide o Boss."""
+    self.puntuacion += getattr(entidad, "puntos", 1)
+    if self.puntuacion > self.mejor_puntuacion:
+      self.mejor_puntuacion = self.puntuacion
+
+    pos = tuple(entidad.body.position)
+    if getattr(entidad, "es_boss", False):
+      if self.sfx_explosion_boss is not None:
+        self.sfx_explosion_boss.play()
+      self._crear_particulas(
+        pos,
+        cantidad=20,
+        colores=((255, 90, 60), (255, 190, 75), (255, 245, 200)),
+        velocidad_max=220.0,
+        vida_max=0.55,
+      )
+    else:
+      self._crear_particulas(pos, cantidad=8)
+
   def al_chocar(self, arbiter, space, data):
-    # La invencibilidad destruye el asteroide al contacto sin Game Over.
+    # La invencibilidad protege la nave; destruye asteroides normales al tocarlos
+    # y aplica 1 hit con breve cooldown al Asteroide Boss.
     if TipoPowerUp.INVENCIBLE in self.nave.efectos_activos:
       for shape in arbiter.shapes:
         entidad = getattr(shape, "ref", None)
-        if entidad is not None and hasattr(entidad, "viva") and entidad is not self.nave:
-          entidad.viva = False
+        if entidad is None or entidad is self.nave or not getattr(entidad, "viva", False):
+          continue
+        if getattr(entidad, "es_boss", False):
+          if entidad.cooldown_contacto <= 0.0:
+            entidad.cooldown_contacto = COOLDOWN_CONTACTO_INVENCIBLE_BOSS
+            if self.sfx_hitmarker is not None:
+              self.sfx_hitmarker.play()
+            if entidad.recibir_impacto(1):
+              self._registrar_eliminacion(entidad)
+            else:
+              self._crear_particulas(
+                tuple(entidad.body.position),
+                cantidad=4,
+                colores=((110, 220, 255), (255, 130, 90)),
+                velocidad_max=110.0,
+                vida_max=0.2,
+              )
+        else:
+          if entidad.recibir_impacto(entidad.vida):
+            if self.sfx_hitmarker is not None:
+              self.sfx_hitmarker.play()
+            self._registrar_eliminacion(entidad)
       return False
 
     # El callback solo cambia estados: nunca elimina cuerpos de Pymunk aqui.
     self.game_over = True
-    # True indica a Pymunk que el choque debe seguir procesandose. El return
-    # de la callback termina la funcion y devuelve esa decision a Pymunk.
+    # True indica a Pymunk que el choque debe seguir procesandose.
     return True
 
   def al_disparar_asteroide(self, arbiter, space, data):
@@ -105,15 +271,53 @@ class Juego:
       (shape.ref for shape in arbiter.shapes if shape.collision_type == ASTEROIDE),
       None,
     )
-    if proyectil is None or asteroide is None:
+    if (
+      proyectil is None
+      or asteroide is None
+      or not proyectil.viva
+      or not asteroide.viva
+    ):
       return False
 
-    asteroide.viva = False
+    if self.sfx_hitmarker is not None:
+      self.sfx_hitmarker.play()
+    destruido = asteroide.recibir_impacto(1)
+    if destruido:
+      self._registrar_eliminacion(asteroide)
+    else:
+      self._crear_particulas(
+        tuple(proyectil.body.position),
+        cantidad=4,
+        colores=((255, 110, 75), (255, 220, 120)),
+        velocidad_max=120.0,
+        vida_max=0.22,
+      )
+
     if proyectil.rebotes_restantes > 0:
       proyectil.rebotes_restantes -= 1
       return True
     proyectil.viva = False
     return False
+
+  def al_chocar_bola_fuego(self, arbiter, space, data):
+    bola = next(
+      (shape.ref for shape in arbiter.shapes if shape.collision_type == BOLA_FUEGO),
+      None,
+    )
+    if bola is None or not bola.viva:
+      return False
+    if TipoPowerUp.INVENCIBLE in self.nave.efectos_activos:
+      bola.viva = False
+      self._crear_particulas(
+        tuple(bola.body.position),
+        cantidad=6,
+        colores=((255, 90, 60), (120, 220, 255)),
+        velocidad_max=120.0,
+        vida_max=0.25,
+      )
+      return False
+    self.game_over = True
+    return True
 
   def al_rebotar_pared(self, arbiter, space, data):
     proyectil = next(
@@ -143,17 +347,38 @@ class Juego:
       asteroide.eliminar(self.space)
     for proyectil in self.proyectiles:
       proyectil.eliminar(self.space)
+    for bola in self.bolas_fuego:
+      bola.eliminar(self.space)
     for powerup in self.powerups:
       powerup.eliminar(self.space)
     self.asteroides.clear()
     self.proyectiles.clear()
+    self.bolas_fuego.clear()
     self.powerups.clear()
     self.poderes_pendientes.clear()
+    self.particulas.clear()
     self.nave.reiniciar()
     self.spawner = Spawner()
     self.game_over = False
-    self.tiempo_inicio = pygame.time.get_ticks()
+    self.puntuacion = 0
     self.tiempo_final = 0.0
+
+  def _iniciar_musica(self) -> None:
+    if not self.ruta_musica.exists() or not pygame.mixer.get_init():
+      return
+    try:
+      pygame.mixer.music.load(str(self.ruta_musica))
+      pygame.mixer.music.set_volume(VOLUMEN_MUSICA)
+      pygame.mixer.music.play(-1)
+    except pygame.error:
+      pass
+
+  def _salir(self) -> None:
+    if pygame.mixer.get_init():
+      pygame.mixer.music.stop()
+    self.controller.liberar()
+    pygame.quit()
+    sys.exit(0)
 
   def gestionar_eventos(self) -> None:
     # pygame.event.get vacia la cola. El controlador recibe una copia para
@@ -161,16 +386,24 @@ class Juego:
     eventos = pygame.event.get()
     for evento in eventos:
       if evento.type == pygame.QUIT:
-        pygame.quit()
-        sys.exit(0)
+        self._salir()
       if evento.type == pygame.KEYDOWN:
         if evento.key == pygame.K_ESCAPE:
-          pygame.quit()
-          sys.exit(0)
+          self._salir()
         if evento.key == pygame.K_r and self.game_over:
           self.reiniciar()
     # El controlador entrega ControlState al metodo actualizar.
     self.control = self.controller.actualizar(eventos)
+
+  def _actualizar_particulas(self, dt: float) -> None:
+    vivas = []
+    for p in self.particulas:
+      p["x"] += p["vx"] * dt
+      p["y"] += p["vy"] * dt
+      p["vida"] -= dt
+      if p["vida"] > 0.0:
+        vivas.append(p)
+    self.particulas = vivas
 
   def actualizar(self) -> None:
     # Early return: en Game Over no se mueve la nave ni se crea fisica nueva.
@@ -180,15 +413,30 @@ class Juego:
 
     nuevos_proyectiles = self.nave.actualizar(self.control, DT)
     self.proyectiles.extend(nuevos_proyectiles)
-    self.tiempo_final = (pygame.time.get_ticks() - self.tiempo_inicio) / 1000.0
+    self.tiempo_final += DT
+
     nuevo = self.spawner.actualizar(
       self.space,
       self.ancho,
       self.alto,
       self.tiempo_final,
+      assets=self.assets,
     )
     if nuevo is not None:
       self.asteroides.append(nuevo)
+
+    hay_boss = any(getattr(a, "es_boss", False) for a in self.asteroides)
+    nuevo_boss = self.spawner.actualizar_boss(
+      self.space,
+      self.ancho,
+      self.alto,
+      DT,
+      hay_boss_activo=hay_boss,
+      assets=self.assets,
+    )
+    if nuevo_boss is not None:
+      self.asteroides.append(nuevo_boss)
+
     nuevo_powerup = self.spawner.actualizar_powerup(
       self.space,
       self.ancho,
@@ -197,8 +445,15 @@ class Juego:
     )
     if nuevo_powerup is not None:
       self.powerups.append(nuevo_powerup)
+
+    objetivo_nave = tuple(self.nave.body.position)
+    for asteroide in self.asteroides:
+      nuevas_bolas = asteroide.actualizar(DT, objetivo_nave, self.ancho, self.alto)
+      if nuevas_bolas:
+        self.bolas_fuego.extend(nuevas_bolas)
     for powerup in self.powerups:
       powerup.actualizar(DT)
+    self._actualizar_particulas(DT)
 
     # step avanza el tiempo de Pymunk una fraccion fija DT.
     self.space.step(DT)
@@ -218,36 +473,77 @@ class Juego:
       if not proyectil.viva or proyectil.esta_fuera(self.ancho, self.alto):
         proyectil.eliminar(self.space)
         self.proyectiles.remove(proyectil)
+    for bola in list(self.bolas_fuego):
+      if not bola.viva or bola.esta_fuera(self.ancho, self.alto):
+        bola.eliminar(self.space)
+        self.bolas_fuego.remove(bola)
     for powerup in list(self.powerups):
       if not powerup.viva:
         powerup.eliminar(self.space)
         self.powerups.remove(powerup)
 
-  def dibujar(self) -> None:
-    # fill limpia la imagen anterior y evita que queden rastros de entidades.
+  def _dibujar_fondo(self) -> None:
     self.screen.fill((8, 12, 28))
+    for x, y, radio, color in self.estrellas:
+      pygame.draw.circle(self.screen, color, (x, y), radio)
+
+  def _dibujar_particulas(self) -> None:
+    for p in self.particulas:
+      factor = max(0.0, p["vida"] / p["vida_max"])
+      radio = max(1, int(round(p["radio"] * factor)))
+      color = tuple(int(c * factor) for c in p["color"])
+      pygame.draw.circle(self.screen, color, (int(p["x"]), int(p["y"])), radio)
+
+  def dibujar(self) -> None:
+    self._dibujar_fondo()
     if not self.game_over:
+      for powerup in self.powerups:
+        powerup.dibujar(self.screen)
       for asteroide in self.asteroides:
         asteroide.dibujar(self.screen)
       for proyectil in self.proyectiles:
         proyectil.dibujar(self.screen)
-      for powerup in self.powerups:
-        powerup.dibujar(self.screen)
+      for bola in self.bolas_fuego:
+        bola.dibujar(self.screen)
       self.nave.dibujar(self.screen)
-      self.hud.dibujar(self.screen, self.tiempo_final, self.nave.efectos_activos)
-    else:
-      titulo = self.fuente.render(
-        f"GAME OVER - Tiempo: {self.tiempo_final:.1f}s",
-        True,
-        (255, 90, 90),
+      self._dibujar_particulas()
+
+      hay_boss = any(getattr(a, "es_boss", False) for a in self.asteroides)
+      self.hud.dibujar(
+        self.screen,
+        self.tiempo_final,
+        self.nave.efectos_activos,
+        puntuacion=self.puntuacion,
+        tiempo_hasta_boss=self.spawner.tiempo_hasta_boss,
+        hay_boss=hay_boss,
       )
-      reinicio = self.fuente.render("Pulsa R para reiniciar", True, (235, 245, 255))
-      self.screen.blit(titulo, (170, 250))
-      self.screen.blit(reinicio, (270, 300))
+    else:
+      titulo = self.fuente_grande.render("GAME OVER", True, (255, 90, 90))
+      puntos = self.fuente.render(
+        f"Puntos: {self.puntuacion}   |   Récord: {self.mejor_puntuacion}",
+        True,
+        (255, 220, 95),
+      )
+      tiempo = self.fuente.render(
+        f"Tiempo sobrevivido: {self.tiempo_final:.1f}s",
+        True,
+        (235, 245, 255),
+      )
+      reinicio = self.fuente.render(
+        "Pulsa R para reiniciar",
+        True,
+        (140, 220, 255),
+      )
+      cx = self.ancho // 2
+      self.screen.blit(titulo, titulo.get_rect(center=(cx, 210)))
+      self.screen.blit(puntos, puntos.get_rect(center=(cx, 270)))
+      self.screen.blit(tiempo, tiempo.get_rect(center=(cx, 310)))
+      self.screen.blit(reinicio, reinicio.get_rect(center=(cx, 365)))
 
     pygame.display.flip()
 
   def ejecutar(self) -> None:
+    self._iniciar_musica()
     self.control = self.controller.actualizar([])
     while True:
       self.gestionar_eventos()

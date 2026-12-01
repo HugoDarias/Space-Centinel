@@ -57,25 +57,42 @@ Controles:
 
 ```text
 main.py               Crea el controlador y ejecuta Juego.
-config.py             Constantes de ventana, FPS y tipos de colision.
+config.py             Constantes de ventana, FPS, puntuacion, Boss, audio y colisiones.
 input/                Entrada normalizada mediante ControlState.
-entities/             Nave y asteroides.
-core/game.py          Bucle, Pymunk, eventos y renderizado.
-core/spawner.py       Aparicion y dificultad progresiva.
-ui/hud.py             Cronometro e indicadores de poderes activos.
+entities/             Nave, asteroides, AsteroideBoss, BolaFuego, proyectiles y poderes.
+core/assets.py        Carga unica, limpieza de transparencia y cache de sprites.
+core/game.py          Bucle, Pymunk, puntuacion, musica MP3, SFX, particulas y renderizado.
+core/spawner.py       Aparicion progresiva de asteroides, Boss cada 15s y poderes.
+ui/hud.py             Puntuacion, cronometro, aviso de Boss y poderes activos.
 ```
 
 ## Flujo de una partida
 
 1. `main.py` crea `MouseController` y `Juego`.
-2. `Juego.ejecutar()` controla el bucle a 60 FPS.
-3. `MouseController.actualizar()` convierte el cursor en `ControlState`.
-4. `Nave.actualizar()` mueve el cuerpo cinematico con WASD y apunta al raton.
-5. `Spawner.actualizar()` crea asteroides segun el tiempo transcurrido.
-6. El disparo crea proyectiles; los poderes aparecen ocasionalmente.
-7. `space.step(DT)` aplica la fisica y ejecuta los callbacks de colision.
-8. Las recogidas se aplican y las entidades pendientes se eliminan fuera de los callbacks.
-9. `Juego.dibujar()` pinta el estado, el cronometro y poderes activos.
+2. `Juego` inicializa `AssetManager`, que carga y limpia `nave.jpg`, `asteroide.jpg`,
+   `asteroide_boss.png` y `bolas_fuego.jpg` una sola vez.
+3. `Juego.ejecutar()` controla el bucle a 60 FPS.
+4. `MouseController.actualizar()` convierte el cursor en `ControlState`.
+5. `Nave.actualizar()` mueve el cuerpo cinematico con WASD y apunta al raton.
+6. `Spawner.actualizar()` crea asteroides segun el tiempo transcurrido y
+   `Spawner.actualizar_boss()` genera un `AsteroideBoss` cada 15 segundos cuando no hay uno activo.
+7. El disparo crea proyectiles; el Boss dispara bolas de fuego rojas hacia la nave;
+   los poderes aparecen ocasionalmente.
+8. `space.step(DT)` aplica la fisica y ejecuta los callbacks de colision.
+9. Las recogidas se aplican y las entidades pendientes se eliminan fuera de los callbacks.
+10. `Juego.dibujar()` pinta el fondo estelar, los sprites, las particulas y el HUD.
+
+## Puntuacion y Asteroide Boss
+
+- **Asteroides normales:** eliminar un asteroide suma **+1 punto**.
+- **Asteroide Boss (cada 15 s):** aparece un asteroide de mayor tamaño con barra de
+  vida y aura roja, que patrulla dentro de la pantalla hasta ser destruido.
+  - Requiere **10 impactos** (`VIDA_BOSS = 10`) para ser eliminado y otorga **+10 puntos**.
+  - Dispara periódicamente **bolas de fuego rojas** (`bolas_fuego.jpg`) dirigidas hacia la nave.
+  - Si la nave está en modo **Invencible (I)**, queda protegida al chocar contra el Boss
+    (le inflige 1 impacto con breve cooldown) y destruye las bolas de fuego al contacto.
+- En la pantalla de **Game Over** se muestra la puntuación obtenida, el **récord de la sesión**
+  y el tiempo sobrevivido.
 
 ## Poderes
 

@@ -3,19 +3,23 @@ import unittest
 from unittest.mock import patch
 
 os.environ.setdefault("SDL_VIDEODRIVER", "dummy")
+os.environ.setdefault("SDL_AUDIODRIVER", "dummy")
 
 import pygame
 import pymunk
 
-from config import PARED
+from config import INTERVALO_BOSS, PARED, PUNTOS_ASTEROIDE, PUNTOS_BOSS, VIDA_BOSS
+from core.assets import AssetManager
 from core.game import Juego
+from core.spawner import Spawner
 from entities.asteroide import Asteroide
+from entities.asteroide_boss import AsteroideBoss
+from entities.bola_fuego import BolaFuego
 from entities.nave import Nave
 from entities.powerup import PowerUp, TipoPowerUp
 from entities.proyectil import Proyectil
 from input.control_state import ControlState
 from input.mouse_controller import MouseController
-from core.spawner import Spawner
 
 
 class FakeKeys:
@@ -188,6 +192,179 @@ class GameplayTests(unittest.TestCase):
     self.assertTrue(should_bounce)
     self.assertFalse(asteroide.viva)
     self.assertEqual(proyectil.rebotes_restantes, 1)
+    self.assertEqual(juego.puntuacion, PUNTOS_ASTEROIDE)
+
+  def test_asset_manager_loads_sprites_with_transparent_background(self):
+    assets = AssetManager()
+    for nombre in ("nave", "asteroide", "boss", "bola_fuego"):
+      sprite = assets.obtener_base(nombre)
+      self.assertIsNotNone(sprite, f"Falta el sprite base: {nombre}")
+      w, h = sprite.get_size()
+      self.assertGreater(w, 10)
+      self.assertGreater(h, 10)
+      # Las esquinas deben ser transparentes tras limpiar fondo/damero.
+      self.assertEqual(sprite.get_at((0, 0)).a, 0, f"Esquina opaca en {nombre}")
+      self.assertGreater(
+        sprite.get_at((w // 2, h // 2)).a,
+        0,
+        f"Centro transparente en {nombre}",
+      )
+
+    self.assertIs(assets.obtener_nave(22), assets.obtener_nave(22))
+    self.assertIs(assets.obtener_boss(46), assets.obtener_boss(46))
+
+  def test_score_increments_once_per_asteroid_and_resets_keeping_best(self):
+    juego = Juego(MouseController())
+    asteroide = Asteroide(juego.space, 800, 600)
+    proy1 = Proyectil(juego.space, (400, 300), 0)
+    proy2 = Proyectil(juego.space, (400, 300), 0)
+
+    juego.al_disparar_asteroide(
+      FakeArbiter(proy1.shape, asteroide.shape),
+      juego.space,
+      None,
+    )
+    # Un segundo impacto en el mismo frame no debe duplicar puntos.
+    juego.al_disparar_asteroide(
+      FakeArbiter(proy2.shape, asteroide.shape),
+      juego.space,
+      None,
+    )
+    self.assertEqual(juego.puntuacion, PUNTOS_ASTEROIDE)
+    self.assertEqual(juego.mejor_puntuacion, PUNTOS_ASTEROIDE)
+
+    juego.reiniciar()
+    self.assertEqual(juego.puntuacion, 0)
+    self.assertEqual(juego.mejor_puntuacion, PUNTOS_ASTEROIDE)
+
+  def test_boss_spawns_every_15_seconds_when_none_is_active(self):
+    spawner = Spawner()
+    space = pymunk.Space()
+
+    self.assertIsNone(spawner.actualizar_boss(space, 800, 600, 14.9, False))
+    boss = spawner.actualizar_boss(space, 800, 600, 0.2, False)
+    self.assertIsInstance(boss, AsteroideBoss)
+    self.assertEqual(boss.vida, VIDA_BOSS)
+    self.assertEqual(spawner.tiempo_hasta_boss, INTERVALO_BOSS)
+
+    # Mientras el Boss sigue activo no aparece otro.
+    self.assertIsNone(spawner.actualizar_boss(space, 800, 600, 20.0, True))
+    self.assertEqual(spawner.tiempo_hasta_boss, INTERVALO_BOSS)
+
+  def test_boss_requires_10_hits_and_awards_points_on_defeat(self):
+    juego = Juego(MouseController())
+    boss = AsteroideBoss(juego.space, 800, 600, posicion=(300, 250))
+    juego.asteroides.append(boss)
+
+    for intento in range(VIDA_BOSS - 1):
+      proyectil = Proyectil(juego.space, (300, 250), 0)
+      juego.al_disparar_asteroide(
+        FakeArbiter(proyectil.shape, boss.shape),
+        juego.space,
+        None,
+      )
+      self.assertTrue(boss.viva, f"Boss murio demasiado pronto en hit {intento + 1}")
+      self.assertEqual(boss.vida, VIDA_BOSS - (intento + 1))
+      self.assertEqual(juego.puntuacion, 0)
+
+    ultimo = Proyectil(juego.space, (300, 250), 0)
+    juego.al_disparar_asteroide(
+      FakeArbiter(ultimo.shape, boss.shape),
+      juego.space,
+      None,
+    )
+    self.assertFalse(boss.viva)
+    self.assertEqual(boss.vida, 0)
+    self.assertEqual(juego.puntuacion, PUNTOS_BOSS)
+
+  def test_boss_fires_fireball_and_collision_respects_invincibility(self):
+    juego = Juego(MouseController())
+    boss = AsteroideBoss(
+      juego.space,
+      800,
+      600,
+      posicion=(200, 200),
+      cadencia_disparo=1.0,
+    )
+    boss.tiempo_disparo = 0.05
+
+    bolas = boss.actualizar(0.1, (400, 300), 800, 600)
+    self.assertEqual(len(bolas), 1)
+    bola = bolas[0]
+    self.assertIsInstance(bola, BolaFuego)
+    # La bola debe moverse hacia la nave (abajo-derecha desde (200, 200)).
+    self.assertGreater(bola.body.velocity.x, 0)
+    self.assertGreater(bola.body.velocity.y, 0)
+
+    # Con invencibilidad la bola se destruye sin Game Over.
+    juego.nave.activar_poder(TipoPowerUp.INVENCIBLE)
+    should_process = juego.al_chocar_bola_fuego(
+      FakeArbiter(juego.nave.shape, bola.shape),
+      juego.space,
+      None,
+    )
+    self.assertFalse(should_process)
+    self.assertFalse(bola.viva)
+    self.assertFalse(juego.game_over)
+
+    # Sin invencibilidad provoca Game Over.
+    juego.nave.efectos_activos.clear()
+    bola2 = BolaFuego(juego.space, (400, 300), 0)
+    should_process = juego.al_chocar_bola_fuego(
+      FakeArbiter(juego.nave.shape, bola2.shape),
+      juego.space,
+      None,
+    )
+    self.assertTrue(should_process)
+    self.assertTrue(juego.game_over)
+
+  def test_invincibility_vs_boss_protects_ship_and_deals_one_hit(self):
+    juego = Juego(MouseController())
+    boss = AsteroideBoss(juego.space, 800, 600, posicion=(400, 300))
+    juego.nave.activar_poder(TipoPowerUp.INVENCIBLE)
+
+    should_process = juego.al_chocar(
+      FakeArbiter(juego.nave.shape, boss.shape),
+      juego.space,
+      None,
+    )
+    self.assertFalse(should_process)
+    self.assertFalse(juego.game_over)
+    self.assertTrue(boss.viva)
+    self.assertEqual(boss.vida, VIDA_BOSS - 1)
+    self.assertGreater(boss.cooldown_contacto, 0.0)
+
+  def test_hitmarker_and_boss_explosion_trigger_on_combat_events(self):
+    juego = Juego(MouseController())
+    self.assertTrue(juego.ruta_musica.exists())
+    self.assertIsNotNone(juego.sfx_hitmarker)
+    self.assertIsNotNone(juego.sfx_explosion_boss)
+
+    boss = AsteroideBoss(juego.space, 800, 600, posicion=(300, 250))
+    boss.vida = 2
+    juego.asteroides.append(boss)
+
+    with (
+      patch.object(juego, "sfx_hitmarker") as mock_hit,
+      patch.object(juego, "sfx_explosion_boss") as mock_boom,
+    ):
+      p1 = Proyectil(juego.space, (300, 250), 0)
+      juego.al_disparar_asteroide(
+        FakeArbiter(p1.shape, boss.shape),
+        juego.space,
+        None,
+      )
+      self.assertEqual(mock_hit.play.call_count, 1)
+      self.assertEqual(mock_boom.play.call_count, 0)
+
+      p2 = Proyectil(juego.space, (300, 250), 0)
+      juego.al_disparar_asteroide(
+        FakeArbiter(p2.shape, boss.shape),
+        juego.space,
+        None,
+      )
+      self.assertEqual(mock_hit.play.call_count, 2)
+      self.assertEqual(mock_boom.play.call_count, 1)
 
 
 if __name__ == "__main__":
