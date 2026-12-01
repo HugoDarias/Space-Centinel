@@ -33,6 +33,7 @@ class AsteroideBoss(Asteroide):
     velocidad: float = VELOCIDAD_BOSS,
     cadencia_disparo: float = CADENCIA_DISPARO_BOSS,
     posicion: tuple[float, float] | None = None,
+    nivel: int = 1,
   ):
     super().__init__(
       space=space,
@@ -48,6 +49,7 @@ class AsteroideBoss(Asteroide):
     )
     self.space = space
     self.es_boss = True
+    self.nivel = nivel
     self.vel_rotacion = 24.0
     self.cadencia_disparo = cadencia_disparo
     self.tiempo_disparo = cadencia_disparo * 0.6

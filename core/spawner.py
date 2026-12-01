@@ -8,10 +8,13 @@ si no hay uno activo en pantalla.
 import random
 
 from config import (
+  CADENCIA_DISPARO_BOSS,
+  ESCALA_BOSS,
   FPS,
   INTERVALO_BOSS,
   INTERVALO_POWERUP_MAX,
   INTERVALO_POWERUP_MIN,
+  VIDA_BOSS,
 )
 from entities.asteroide import Asteroide
 from entities.asteroide_boss import AsteroideBoss
@@ -27,6 +30,7 @@ class Spawner:
       INTERVALO_POWERUP_MAX * FPS,
     )
     self.tiempo_hasta_boss = INTERVALO_BOSS
+    self.apariciones_boss = 0
 
   def actualizar(
     self,
@@ -76,11 +80,18 @@ class Spawner:
       return None
 
     self.tiempo_hasta_boss = INTERVALO_BOSS
+    factor = ESCALA_BOSS ** self.apariciones_boss
+    self.apariciones_boss += 1
+    vida_boss = max(1, int(round(VIDA_BOSS * factor)))
+    cadencia_boss = max(0.2, CADENCIA_DISPARO_BOSS / factor)
     return AsteroideBoss(
       space,
       ancho,
       alto,
       assets=assets,
+      vida=vida_boss,
+      cadencia_disparo=cadencia_boss,
+      nivel=self.apariciones_boss,
     )
 
   def actualizar_powerup(

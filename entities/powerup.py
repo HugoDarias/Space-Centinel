@@ -20,6 +20,9 @@ class TipoPowerUp(str, Enum):
   INVENCIBLE = "INVENCIBLE"
   MINI_DOBLE = "MINI_DOBLE"
   REBOTE_3 = "REBOTE_3"
+  ESCUDO = "ESCUDO"
+  RALENTIZAR = "RALENTIZAR"
+  LASER = "LASER"
 
 
 class PowerUp:
@@ -27,11 +30,17 @@ class PowerUp:
     TipoPowerUp.INVENCIBLE: (60, 170, 255),
     TipoPowerUp.MINI_DOBLE: (100, 230, 120),
     TipoPowerUp.REBOTE_3: (255, 170, 60),
+    TipoPowerUp.ESCUDO: (110, 245, 195),
+    TipoPowerUp.RALENTIZAR: (165, 130, 255),
+    TipoPowerUp.LASER: (255, 85, 125),
   }
   SIMBOLOS = {
     TipoPowerUp.INVENCIBLE: "I",
     TipoPowerUp.MINI_DOBLE: "D",
     TipoPowerUp.REBOTE_3: "R",
+    TipoPowerUp.ESCUDO: "E",
+    TipoPowerUp.RALENTIZAR: "T",
+    TipoPowerUp.LASER: "L",
   }
   _FUENTE: pygame.font.Font | None = None
 
