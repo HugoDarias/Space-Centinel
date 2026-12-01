@@ -8,7 +8,15 @@ os.environ.setdefault("SDL_AUDIODRIVER", "dummy")
 import pygame
 import pymunk
 
-from config import INTERVALO_BOSS, PARED, PUNTOS_ASTEROIDE, PUNTOS_BOSS, VIDA_BOSS
+from config import (
+  CADENCIA_DISPARO_BOSS,
+  ESCALA_BOSS,
+  INTERVALO_BOSS,
+  PARED,
+  PUNTOS_ASTEROIDE,
+  PUNTOS_BOSS,
+  VIDA_BOSS,
+)
 from core.assets import AssetManager
 from core.game import Juego
 from core.spawner import Spawner
@@ -365,6 +373,117 @@ class GameplayTests(unittest.TestCase):
       )
       self.assertEqual(mock_hit.play.call_count, 2)
       self.assertEqual(mock_boom.play.call_count, 1)
+
+  def test_shield_blocks_one_hit_plays_explosion_and_second_hit_causes_game_over(self):
+    juego = Juego(MouseController())
+    juego.nave.activar_poder(TipoPowerUp.ESCUDO)
+    self.assertTrue(juego.nave.escudo_activo)
+
+    asteroide1 = Asteroide(juego.space, 800, 600, posicion=(400, 300))
+    with patch.object(juego, "sfx_explosion_boss") as mock_boom:
+      should_process = juego.al_chocar(
+        FakeArbiter(juego.nave.shape, asteroide1.shape),
+        juego.space,
+        None,
+      )
+      self.assertFalse(should_process)
+      self.assertFalse(juego.game_over)
+      self.assertFalse(juego.nave.escudo_activo)
+      self.assertFalse(asteroide1.viva)
+      self.assertEqual(mock_boom.play.call_count, 1)
+
+    # Tras agotarse la breve inmunidad post-escudo, el siguiente impacto mata.
+    juego.nave.tiempo_inmune_escudo = 0.0
+    bola = BolaFuego(juego.space, (400, 300), 0)
+    should_process = juego.al_chocar_bola_fuego(
+      FakeArbiter(juego.nave.shape, bola.shape),
+      juego.space,
+      None,
+    )
+    self.assertTrue(should_process)
+    self.assertTrue(juego.game_over)
+
+  def test_boss_scales_health_and_fire_rate_by_1_5x_each_spawn(self):
+    spawner = Spawner()
+    space = pymunk.Space()
+
+    boss1 = spawner.actualizar_boss(space, 800, 600, INTERVALO_BOSS, False)
+    boss2 = spawner.actualizar_boss(space, 800, 600, INTERVALO_BOSS, False)
+    boss3 = spawner.actualizar_boss(space, 800, 600, INTERVALO_BOSS, False)
+
+    self.assertEqual(boss1.vida, VIDA_BOSS)
+    self.assertAlmostEqual(boss1.cadencia_disparo, CADENCIA_DISPARO_BOSS)
+    self.assertEqual(boss2.vida, round(VIDA_BOSS * ESCALA_BOSS))
+    self.assertAlmostEqual(boss2.cadencia_disparo, CADENCIA_DISPARO_BOSS / ESCALA_BOSS)
+    self.assertEqual(boss3.vida, round(VIDA_BOSS * (ESCALA_BOSS ** 2)))
+    self.assertAlmostEqual(
+      boss3.cadencia_disparo,
+      CADENCIA_DISPARO_BOSS / (ESCALA_BOSS ** 2),
+    )
+
+  def test_time_slow_halves_world_physics_step(self):
+    juego_normal = Juego(MouseController())
+    juego_lento = Juego(MouseController())
+    juego_lento.nave.activar_poder(TipoPowerUp.RALENTIZAR)
+
+    ast_normal = Asteroide(juego_normal.space, 800, 600, posicion=(200, 200))
+    ast_lento = Asteroide(juego_lento.space, 800, 600, posicion=(200, 200))
+    ast_normal.body.velocity = (120.0, 0.0)
+    ast_lento.body.velocity = (120.0, 0.0)
+    juego_normal.asteroides.append(ast_normal)
+    juego_lento.asteroides.append(ast_lento)
+    juego_normal.control = ControlState(posicion=(700, 300))
+    juego_lento.control = ControlState(posicion=(700, 300))
+
+    juego_normal.actualizar()
+    juego_lento.actualizar()
+
+    dx_normal = ast_normal.body.position.x - 200.0
+    dx_lento = ast_lento.body.position.x - 200.0
+    self.assertAlmostEqual(dx_lento, dx_normal * 0.5, places=3)
+
+  def test_laser_lasts_4_seconds_and_deals_4_hits_per_second(self):
+    juego = Juego(MouseController())
+    juego.nave.activar_poder(TipoPowerUp.LASER)
+    self.assertAlmostEqual(juego.nave.efectos_activos[TipoPowerUp.LASER], 4.0)
+
+    boss = AsteroideBoss(juego.space, 800, 600, posicion=(600, 300), vida=20)
+    boss.body.velocity = (0.0, 0.0)
+    juego.asteroides.append(boss)
+    juego.control = ControlState(posicion=(600, 300))
+
+    # 60 frames = 1.0 segundo -> exactamente 4 hits al Boss.
+    for _ in range(60):
+      juego.actualizar()
+
+    self.assertEqual(boss.vida, 16)
+    self.assertAlmostEqual(juego.nave.efectos_activos[TipoPowerUp.LASER], 3.0, places=2)
+
+  def test_every_100_points_adds_one_extra_projectile_per_shot(self):
+    juego = Juego(MouseController())
+    juego.control = ControlState(posicion=(700, 300), accion=True)
+
+    juego.puntuacion = 0
+    juego.actualizar()
+    self.assertEqual(len(juego.proyectiles), 1)
+
+    # Soltar y volver a disparar con 100 pts -> 2 proyectiles.
+    juego.proyectiles.clear()
+    juego.control = ControlState(posicion=(700, 300), accion=False)
+    juego.actualizar()
+    juego.puntuacion = 100
+    juego.control = ControlState(posicion=(700, 300), accion=True)
+    juego.actualizar()
+    self.assertEqual(len(juego.proyectiles), 2)
+
+    # Soltar y volver a disparar con 250 pts -> 3 proyectiles.
+    juego.proyectiles.clear()
+    juego.control = ControlState(posicion=(700, 300), accion=False)
+    juego.actualizar()
+    juego.puntuacion = 250
+    juego.control = ControlState(posicion=(700, 300), accion=True)
+    juego.actualizar()
+    self.assertEqual(len(juego.proyectiles), 3)
 
 
 if __name__ == "__main__":

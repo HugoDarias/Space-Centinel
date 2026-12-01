@@ -87,10 +87,16 @@ ui/hud.py             Puntuacion, cronometro, aviso de Boss y poderes activos.
 - **Asteroides normales:** eliminar un asteroide suma **+1 punto**.
 - **Asteroide Boss (cada 15 s):** aparece un asteroide de mayor tamaño con barra de
   vida y aura roja, que patrulla dentro de la pantalla hasta ser destruido.
-  - Requiere **10 impactos** (`VIDA_BOSS = 10`) para ser eliminado y otorga **+10 puntos**.
-  - Dispara periódicamente **bolas de fuego rojas** (`bolas_fuego.jpg`) dirigidas hacia la nave.
-  - Si la nave está en modo **Invencible (I)**, queda protegida al chocar contra el Boss
-    (le inflige 1 impacto con breve cooldown) y destruye las bolas de fuego al contacto.
+  - Empieza con **10 impactos** (`VIDA_BOSS = 10`) y en cada nueva aparición **multiplica por 1.5 su vida y su frecuencia de disparo** de bolas de fuego rojas (`bolas_fuego.jpg`).
+  - Otorga **+10 puntos** al derrotarlo y reproduce una explosión suave.
+- **Mejora de disparo por puntos:** cada **100 puntos** la nave dispara **+1 proyectil adicional** por disparo en abanico.
+- **Poderes disponibles:**
+  - **I - Invencible (5 s):** destruye asteroides al tocarlos sin perder.
+  - **D - Mini + doble tiro (8 s):** reduce la hitbox de la nave y suma un proyectil extra por disparo.
+  - **R - Rebote x3 (10 s):** los disparos pueden rebotar hasta tres veces en asteroides o bordes.
+  - **E - Escudo (1 hit):** otorga una vida extra de 1 impacto con aro protector y sonido de explosión al romperse.
+  - **T - Tiempo lento (6 s):** ralentiza el movimiento y ataques enemigos a **×0.5**.
+  - **L - Láser (4 s):** emite un rayo continuo desde la nave que inflige **4 hits por segundo** a los asteroides y Boss que atraviesa.
 - En la pantalla de **Game Over** se muestra la puntuación obtenida, el **récord de la sesión**
   y el tiempo sobrevivido.
 
