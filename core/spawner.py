@@ -1,0 +1,71 @@
+"""Control de aparicion progresiva de asteroides.
+
+La dificultad aumenta con el tiempo: aparecen mas rapido y pueden ser mas
+grandes y rapidos. Toda la aleatoriedad reside aqui.
+"""
+
+import random
+
+from config import FPS, INTERVALO_POWERUP_MAX, INTERVALO_POWERUP_MIN
+from entities.asteroide import Asteroide
+from entities.powerup import PowerUp, TipoPowerUp
+
+
+class Spawner:
+  def __init__(self):
+    # Contador de fotogramas restantes hasta el siguiente asteroide.
+    self.contador = 0
+    self.contador_powerup = random.randint(
+      INTERVALO_POWERUP_MIN * FPS,
+      INTERVALO_POWERUP_MAX * FPS,
+    )
+
+  def actualizar(self, space, ancho: int, alto: int, tiempo_seg: float) -> Asteroide | None:
+    # Cada minuto representa la dificultad completa. min() evita superar 1.
+    intervalo = max(20, int(50 - tiempo_seg * 0.4))
+    self.contador -= 1
+    # Early return: mientras quedan fotogramas no se crea un asteroide.
+    # El llamador recibe None y no añade nada a su lista.
+    if self.contador > 0:
+      return None
+
+    dificultad = min(tiempo_seg / 60.0, 1.0)
+    radio = random.randint(12, 18 + int(dificultad * 24))
+    velocidad_maxima = 280 + int(dificultad * 170)
+    self.contador = intervalo
+    return Asteroide(
+      space,
+      ancho,
+      alto,
+      vel_min=120 + int(dificultad * 100),
+      vel_max=velocidad_maxima,
+      radio=radio,
+    )
+
+  def actualizar_powerup(
+    self,
+    space,
+    ancho: int,
+    alto: int,
+    hay_powerup: bool,
+  ) -> PowerUp | None:
+    """Genera un pickup cada 10-15 s cuando no hay otro en pantalla."""
+    if hay_powerup:
+      return None
+    self.contador_powerup -= 1
+    if self.contador_powerup > 0:
+      return None
+
+    self.contador_powerup = random.randint(
+      INTERVALO_POWERUP_MIN * FPS,
+      INTERVALO_POWERUP_MAX * FPS,
+    )
+    posicion = (
+      random.randint(50, ancho - 50),
+      random.randint(50, alto - 50),
+    )
+    return PowerUp(
+      space,
+      tipo=random.choice(list(TipoPowerUp)),
+      posicion=posicion,
+    )
