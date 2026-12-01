@@ -18,16 +18,21 @@ from config import (
   ANCHO,
   ASTEROIDE,
   BOLA_FUEGO,
+  CAT_ASTEROIDE,
   CAT_PARED,
   CAT_PROYECTIL,
   COOLDOWN_CONTACTO_INVENCIBLE_BOSS,
   DT,
+  FACTOR_RALENTIZAR,
   FPS,
+  LASER_HITS_POR_SEGUNDO,
+  LASER_RADIO,
   MUSICA_FONDO,
   NAVE,
   PARED,
   POWERUP,
   PROYECTIL,
+  PUNTOS_POR_PROYECTIL_EXTRA,
   VOLUMEN_EXPLOSION_BOSS,
   VOLUMEN_HITMARKER,
   VOLUMEN_MUSICA,
@@ -134,6 +139,7 @@ class Juego:
     self.puntuacion = 0
     self.mejor_puntuacion = 0
     self.tiempo_final = 0.0
+    self.tiempo_proximo_hit_laser = 0.0
 
     # Registro de callbacks de colision de Pymunk.
     self.space.on_collision(NAVE, ASTEROIDE, begin=self.al_chocar)
@@ -227,6 +233,18 @@ class Juego:
     else:
       self._crear_particulas(pos, cantidad=8)
 
+  def _activar_escudo_rotura(self) -> None:
+    """Reproduce explosion suave y particulas al romperse el escudo de 1 hit."""
+    if self.sfx_explosion_boss is not None:
+      self.sfx_explosion_boss.play()
+    self._crear_particulas(
+      tuple(self.nave.body.position),
+      cantidad=14,
+      colores=((110, 245, 195), (255, 220, 120), (235, 250, 255)),
+      velocidad_max=180.0,
+      vida_max=0.4,
+    )
+
   def al_chocar(self, arbiter, space, data):
     # La invencibilidad protege la nave; destruye asteroides normales al tocarlos
     # y aplica 1 hit con breve cooldown al Asteroide Boss.
@@ -255,6 +273,17 @@ class Juego:
             if self.sfx_hitmarker is not None:
               self.sfx_hitmarker.play()
             self._registrar_eliminacion(entidad)
+      return False
+
+    if self.nave.tiempo_inmune_escudo > 0.0:
+      return False
+
+    if self.nave.consumir_escudo():
+      for shape in arbiter.shapes:
+        entidad = getattr(shape, "ref", None)
+        if entidad is not None and entidad is not self.nave and not getattr(entidad, "es_boss", False):
+          entidad.viva = False
+      self._activar_escudo_rotura()
       return False
 
     # El callback solo cambia estados: nunca elimina cuerpos de Pymunk aqui.
@@ -316,6 +345,13 @@ class Juego:
         vida_max=0.25,
       )
       return False
+    if self.nave.tiempo_inmune_escudo > 0.0:
+      bola.viva = False
+      return False
+    if self.nave.consumir_escudo():
+      bola.viva = False
+      self._activar_escudo_rotura()
+      return False
     self.game_over = True
     return True
 
@@ -362,6 +398,7 @@ class Juego:
     self.game_over = False
     self.puntuacion = 0
     self.tiempo_final = 0.0
+    self.tiempo_proximo_hit_laser = 0.0
 
   def _iniciar_musica(self) -> None:
     if not self.ruta_musica.exists() or not pygame.mixer.get_init():
@@ -405,15 +442,64 @@ class Juego:
         vivas.append(p)
     self.particulas = vivas
 
+  def _aplicar_laser(self, dt: float) -> None:
+    """Aplica 4 hits/s sobre los asteroides y Boss alcanzados por el haz laser."""
+    if TipoPowerUp.LASER not in self.nave.efectos_activos:
+      self.tiempo_proximo_hit_laser = 0.0
+      return
+
+    self.tiempo_proximo_hit_laser -= dt
+    if self.tiempo_proximo_hit_laser > 0.0:
+      return
+
+    self.tiempo_proximo_hit_laser += 1.0 / LASER_HITS_POR_SEGUNDO
+    inicio, fin = self.nave.obtener_rayo_laser()
+    impactos = self.space.segment_query(
+      inicio,
+      fin,
+      LASER_RADIO,
+      pymunk.ShapeFilter(mask=CAT_ASTEROIDE),
+    )
+    alcanzados = set()
+    for info in impactos:
+      entidad = getattr(info.shape, "ref", None)
+      if entidad is None or id(entidad) in alcanzados or not getattr(entidad, "viva", False):
+        continue
+      alcanzados.add(id(entidad))
+      if self.sfx_hitmarker is not None:
+        self.sfx_hitmarker.play()
+      if entidad.recibir_impacto(1):
+        self._registrar_eliminacion(entidad)
+      else:
+        self._crear_particulas(
+          tuple(info.point),
+          cantidad=4,
+          colores=((255, 85, 130), (255, 220, 235)),
+          velocidad_max=120.0,
+          vida_max=0.18,
+        )
+
   def actualizar(self) -> None:
     # Early return: en Game Over no se mueve la nave ni se crea fisica nueva.
     # Esto congela la partida sin salir del bucle de Pygame.
     if self.game_over:
       return
 
-    nuevos_proyectiles = self.nave.actualizar(self.control, DT)
+    proyectiles_extra = self.puntuacion // PUNTOS_POR_PROYECTIL_EXTRA
+    nuevos_proyectiles = self.nave.actualizar(
+      self.control,
+      DT,
+      proyectiles_extra=proyectiles_extra,
+    )
     self.proyectiles.extend(nuevos_proyectiles)
     self.tiempo_final += DT
+
+    factor_tiempo = (
+      FACTOR_RALENTIZAR
+      if TipoPowerUp.RALENTIZAR in self.nave.efectos_activos
+      else 1.0
+    )
+    dt_mundo = DT * factor_tiempo
 
     nuevo = self.spawner.actualizar(
       self.space,
@@ -430,7 +516,7 @@ class Juego:
       self.space,
       self.ancho,
       self.alto,
-      DT,
+      dt_mundo,
       hay_boss_activo=hay_boss,
       assets=self.assets,
     )
@@ -448,15 +534,16 @@ class Juego:
 
     objetivo_nave = tuple(self.nave.body.position)
     for asteroide in self.asteroides:
-      nuevas_bolas = asteroide.actualizar(DT, objetivo_nave, self.ancho, self.alto)
+      nuevas_bolas = asteroide.actualizar(dt_mundo, objetivo_nave, self.ancho, self.alto)
       if nuevas_bolas:
         self.bolas_fuego.extend(nuevas_bolas)
     for powerup in self.powerups:
       powerup.actualizar(DT)
     self._actualizar_particulas(DT)
+    self._aplicar_laser(DT)
 
-    # step avanza el tiempo de Pymunk una fraccion fija DT.
-    self.space.step(DT)
+    # step avanza el tiempo de Pymunk; se ralentiza a 0.5x con el poder RALENTIZAR.
+    self.space.step(dt_mundo)
 
     # Los callbacks solo encolan activaciones; se aplican cuando Pymunk ya
     # desbloqueo el espacio, asi se puede reemplazar la hitbox de la nave.
@@ -494,9 +581,22 @@ class Juego:
       color = tuple(int(c * factor) for c in p["color"])
       pygame.draw.circle(self.screen, color, (int(p["x"]), int(p["y"])), radio)
 
+  def _dibujar_laser(self) -> None:
+    if TipoPowerUp.LASER not in self.nave.efectos_activos:
+      return
+    inicio, fin = self.nave.obtener_rayo_laser()
+    p1 = (int(inicio[0]), int(inicio[1]))
+    p2 = (int(fin[0]), int(fin[1]))
+    pygame.draw.line(self.screen, (180, 30, 80), p1, p2, 14)
+    pygame.draw.line(self.screen, (255, 85, 135), p1, p2, 8)
+    pygame.draw.line(self.screen, (255, 240, 245), p1, p2, 3)
+    pygame.draw.circle(self.screen, (255, 190, 210), p1, 7)
+
   def dibujar(self) -> None:
     self._dibujar_fondo()
     if not self.game_over:
+      if TipoPowerUp.RALENTIZAR in self.nave.efectos_activos:
+        pygame.draw.rect(self.screen, (130, 105, 235), (0, 0, self.ancho, self.alto), 4)
       for powerup in self.powerups:
         powerup.dibujar(self.screen)
       for asteroide in self.asteroides:
@@ -505,6 +605,7 @@ class Juego:
         proyectil.dibujar(self.screen)
       for bola in self.bolas_fuego:
         bola.dibujar(self.screen)
+      self._dibujar_laser()
       self.nave.dibujar(self.screen)
       self._dibujar_particulas()
 
@@ -516,6 +617,7 @@ class Juego:
         puntuacion=self.puntuacion,
         tiempo_hasta_boss=self.spawner.tiempo_hasta_boss,
         hay_boss=hay_boss,
+        escudo_activo=self.nave.escudo_activo,
       )
     else:
       titulo = self.fuente_grande.render("GAME OVER", True, (255, 90, 90))

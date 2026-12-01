@@ -15,11 +15,14 @@ from config import (
   CAT_BOLA_FUEGO,
   CAT_NAVE,
   CAT_POWERUP,
+  COOLDOWN_POST_ESCUDO,
   MINI_DOBLE_RADIO,
   NAVE,
   RADIO_NAVE,
   TIEMPO_INVENCIBLE,
+  TIEMPO_LASER,
   TIEMPO_MINI_DOBLE,
+  TIEMPO_RALENTIZAR,
   TIEMPO_REBOTE_3,
   VELOCIDAD_NAVE,
 )
@@ -51,9 +54,16 @@ class Nave:
     self.accion_anterior = False
     self.velocidad_movimiento = VELOCIDAD_NAVE
     self.efectos_activos: dict[TipoPowerUp, float] = {}
+    self.escudo_activo = False
+    self.tiempo_inmune_escudo = 0.0
     space.add(self.body, self.shape)
 
-  def actualizar(self, control, dt: float) -> list[Proyectil]:
+  def actualizar(
+    self,
+    control,
+    dt: float,
+    proyectiles_extra: int = 0,
+  ) -> list[Proyectil]:
     """Mueve con WASD, apunta al raton y devuelve los proyectiles del frame."""
     self._actualizar_efectos(dt)
     movimiento_x, movimiento_y = control.movimiento
@@ -72,17 +82,45 @@ class Nave:
     disparos = []
     # Disparo al presionar; soltar vuelve a cargar el arma.
     if control.accion and not self.accion_anterior and self.cargada:
-      if TipoPowerUp.MINI_DOBLE in self.efectos_activos:
-        dispersion = math.radians(8)
-        disparos.append(self._crear_disparo(self.angulo - dispersion))
-        disparos.append(self._crear_disparo(self.angulo + dispersion))
-      else:
+      total_proyectiles = (
+        1
+        + max(0, proyectiles_extra)
+        + (1 if TipoPowerUp.MINI_DOBLE in self.efectos_activos else 0)
+      )
+      if total_proyectiles == 1:
         disparos.append(self._crear_disparo(self.angulo))
+      else:
+        paso = math.radians(16) if total_proyectiles == 2 else math.radians(8)
+        for indice in range(total_proyectiles):
+          desplazamiento = (indice - (total_proyectiles - 1) / 2.0) * paso
+          disparos.append(self._crear_disparo(self.angulo + desplazamiento))
       self.cargada = False
     elif not control.accion:
       self.cargada = True
     self.accion_anterior = control.accion
     return disparos
+
+  def obtener_rayo_laser(self, longitud: float = 1100.0) -> tuple[tuple[float, float], tuple[float, float]]:
+    """Devuelve el segmento (inicio, fin) del laser desde la punta de la nave."""
+    cx = math.cos(self.angulo)
+    sy = math.sin(self.angulo)
+    inicio = (
+      self.body.position.x + cx * (self.radio + 8),
+      self.body.position.y + sy * (self.radio + 8),
+    )
+    fin = (
+      inicio[0] + cx * longitud,
+      inicio[1] + sy * longitud,
+    )
+    return inicio, fin
+
+  def consumir_escudo(self) -> bool:
+    """Consume el escudo de 1 hit y activa breve inmunidad para evitar doble golpe."""
+    if not self.escudo_activo:
+      return False
+    self.escudo_activo = False
+    self.tiempo_inmune_escudo = COOLDOWN_POST_ESCUDO
+    return True
 
   def _crear_disparo(self, angulo: float) -> Proyectil:
     """Crea un proyectil en la punta de la nave siguiendo el angulo indicado."""
@@ -98,10 +136,16 @@ class Nave:
 
   def activar_poder(self, tipo: TipoPowerUp) -> None:
     """Activa o renueva un efecto, y ajusta la hitbox si cambia el tamaño."""
+    if tipo == TipoPowerUp.ESCUDO:
+      self.escudo_activo = True
+      return
+
     duraciones = {
       TipoPowerUp.INVENCIBLE: TIEMPO_INVENCIBLE,
       TipoPowerUp.MINI_DOBLE: TIEMPO_MINI_DOBLE,
       TipoPowerUp.REBOTE_3: TIEMPO_REBOTE_3,
+      TipoPowerUp.RALENTIZAR: TIEMPO_RALENTIZAR,
+      TipoPowerUp.LASER: TIEMPO_LASER,
     }
     ya_tenia_mini = TipoPowerUp.MINI_DOBLE in self.efectos_activos
     self.efectos_activos[tipo] = duraciones[tipo]
@@ -111,6 +155,8 @@ class Nave:
       self._cambiar_hitbox(nuevo_radio)
 
   def _actualizar_efectos(self, dt: float) -> None:
+    if self.tiempo_inmune_escudo > 0.0:
+      self.tiempo_inmune_escudo = max(0.0, self.tiempo_inmune_escudo - dt)
     tenia_mini = TipoPowerUp.MINI_DOBLE in self.efectos_activos
     self.efectos_activos = {
       tipo: restante - dt
@@ -142,6 +188,8 @@ class Nave:
   def reiniciar(self) -> None:
     """Quita los efectos y devuelve nave, hitbox y arma al estado inicial."""
     self.efectos_activos.clear()
+    self.escudo_activo = False
+    self.tiempo_inmune_escudo = 0.0
     self._cambiar_hitbox(self.radio_base)
     self.body.position = (ANCHO / 2, ALTO / 2)
     self.angulo = -math.pi / 2
@@ -154,14 +202,18 @@ class Nave:
     pos = (int(self.body.position.x), int(self.body.position.y))
     sprite = self.assets.obtener_nave(self.radio) if self.assets is not None else None
     if sprite is not None:
+      if self.escudo_activo:
+        pygame.draw.circle(screen, (110, 245, 195), pos, int(self.radio * 1.5), 2)
       if TipoPowerUp.INVENCIBLE in self.efectos_activos:
-        pygame.draw.circle(screen, (80, 200, 255), pos, int(self.radio * 1.4), 2)
+        pygame.draw.circle(screen, (80, 200, 255), pos, int(self.radio * 1.35), 2)
       rotado = pygame.transform.rotozoom(sprite, -math.degrees(self.angulo), 1.0)
       screen.blit(rotado, rotado.get_rect(center=pos))
       return
 
     pygame.draw.circle(screen, (40, 140, 255), pos, self.radio)
     pygame.draw.circle(screen, (220, 245, 255), pos, self.radio - 7)
+    if self.escudo_activo:
+      pygame.draw.circle(screen, (110, 245, 195), pos, self.radio + 7, 2)
     if TipoPowerUp.INVENCIBLE in self.efectos_activos:
       pygame.draw.circle(screen, (80, 190, 255), pos, self.radio + 5, 2)
     # El triangulo amarillo se coloca en la direccion de atan2.
