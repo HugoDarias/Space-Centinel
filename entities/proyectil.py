@@ -24,6 +24,7 @@ class Proyectil:
   ):
     self.radio = 5
     self.viva = True
+    self.acerto = False
     self.rebotes_restantes = rebotes
     self.body = pymunk.Body()
     self.body.position = posicion

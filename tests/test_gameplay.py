@@ -485,6 +485,33 @@ class GameplayTests(unittest.TestCase):
     juego.actualizar()
     self.assertEqual(len(juego.proyectiles), 3)
 
+  def test_shot_accuracy_percentage_tracks_hits_without_exceeding_100(self):
+    juego = Juego(MouseController())
+    self.assertEqual(juego.porcentaje_acierto(), 0.0)
+
+    # Dispara 2 veces en total (una con rebote).
+    juego.control = ControlState(posicion=(700, 300), accion=True)
+    juego.actualizar()
+    juego.control = ControlState(posicion=(700, 300), accion=False)
+    juego.actualizar()
+    juego.control = ControlState(posicion=(700, 300), accion=True)
+    juego.actualizar()
+    self.assertEqual(juego.disparos_totales, 2)
+
+    # El primer proyectil acierta dos asteroides (por rebote): cuenta como 1 tiro acertado -> 50%.
+    proy = juego.proyectiles[0]
+    proy.rebotes_restantes = 2
+    ast1 = Asteroide(juego.space, 800, 600, posicion=(500, 300))
+    ast2 = Asteroide(juego.space, 800, 600, posicion=(550, 300))
+    juego.al_disparar_asteroide(FakeArbiter(proy.shape, ast1.shape), juego.space, None)
+    juego.al_disparar_asteroide(FakeArbiter(proy.shape, ast2.shape), juego.space, None)
+    self.assertAlmostEqual(juego.porcentaje_acierto(), 50.0)
+
+    juego.reiniciar()
+    self.assertEqual(juego.disparos_totales, 0)
+    self.assertEqual(juego.impactos_acertados, 0)
+    self.assertEqual(juego.porcentaje_acierto(), 0.0)
+
 
 if __name__ == "__main__":
   unittest.main()

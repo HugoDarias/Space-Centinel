@@ -138,6 +138,8 @@ class Juego:
     self.game_over = False
     self.puntuacion = 0
     self.mejor_puntuacion = 0
+    self.disparos_totales = 0
+    self.impactos_acertados = 0
     self.tiempo_final = 0.0
     self.tiempo_proximo_hit_laser = 0.0
 
@@ -310,6 +312,9 @@ class Juego:
 
     if self.sfx_hitmarker is not None:
       self.sfx_hitmarker.play()
+    if not getattr(proyectil, "acerto", False):
+      proyectil.acerto = True
+      self.impactos_acertados += 1
     destruido = asteroide.recibir_impacto(1)
     if destruido:
       self._registrar_eliminacion(asteroide)
@@ -397,8 +402,16 @@ class Juego:
     self.spawner = Spawner()
     self.game_over = False
     self.puntuacion = 0
+    self.disparos_totales = 0
+    self.impactos_acertados = 0
     self.tiempo_final = 0.0
     self.tiempo_proximo_hit_laser = 0.0
+
+  def porcentaje_acierto(self) -> float:
+    """Devuelve el porcentaje de disparos que han impactado al menos una vez."""
+    if self.disparos_totales <= 0:
+      return 0.0
+    return (self.impactos_acertados / self.disparos_totales) * 100.0
 
   def _iniciar_musica(self) -> None:
     if not self.ruta_musica.exists() or not pygame.mixer.get_init():
@@ -491,6 +504,8 @@ class Juego:
       DT,
       proyectiles_extra=proyectiles_extra,
     )
+    if nuevos_proyectiles:
+      self.disparos_totales += len(nuevos_proyectiles)
     self.proyectiles.extend(nuevos_proyectiles)
     self.tiempo_final += DT
 
@@ -618,6 +633,7 @@ class Juego:
         tiempo_hasta_boss=self.spawner.tiempo_hasta_boss,
         hay_boss=hay_boss,
         escudo_activo=self.nave.escudo_activo,
+        porcentaje_acierto=self.porcentaje_acierto(),
       )
     else:
       titulo = self.fuente_grande.render("GAME OVER", True, (255, 90, 90))
@@ -627,7 +643,7 @@ class Juego:
         (255, 220, 95),
       )
       tiempo = self.fuente.render(
-        f"Tiempo sobrevivido: {self.tiempo_final:.1f}s",
+        f"Tiempo: {self.tiempo_final:.1f}s   |   Acierto: {self.porcentaje_acierto():.0f}%",
         True,
         (235, 245, 255),
       )

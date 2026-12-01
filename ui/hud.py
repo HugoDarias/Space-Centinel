@@ -29,6 +29,7 @@ class HUD:
     tiempo_hasta_boss: float | None = None,
     hay_boss: bool = False,
     escudo_activo: bool = False,
+    porcentaje_acierto: float = 0.0,
   ) -> None:
     nivel_disparo = 1 + puntuacion // PUNTOS_POR_PROYECTIL_EXTRA
     sufijo_disparo = f"  (Tiro x{nivel_disparo})" if nivel_disparo > 1 else ""
@@ -40,7 +41,7 @@ class HUD:
     screen.blit(texto_puntos, (15, 12))
 
     cronometro = self.fuente.render(
-      f"Tiempo: {tiempo:.1f}s",
+      f"Tiempo: {tiempo:.1f}s   |   Acierto: {porcentaje_acierto:.0f}%",
       True,
       (235, 245, 255),
     )
