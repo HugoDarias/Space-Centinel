@@ -33,6 +33,7 @@ class PowerUp:
     TipoPowerUp.MINI_DOBLE: "D",
     TipoPowerUp.REBOTE_3: "R",
   }
+  _FUENTE: pygame.font.Font | None = None
 
   def __init__(
     self,
@@ -60,7 +61,9 @@ class PowerUp:
       mask=CAT_NAVE,
     )
     self.shape.ref = self
-    self.fuente = pygame.font.SysFont("Arial", 18, bold=True)
+    if PowerUp._FUENTE is None:
+      PowerUp._FUENTE = pygame.font.SysFont("Arial", 18, bold=True)
+    self.fuente = PowerUp._FUENTE
     space.add(self.body, self.shape)
 
   def actualizar(self, dt: float) -> None:

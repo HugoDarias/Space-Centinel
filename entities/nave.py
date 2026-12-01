@@ -12,6 +12,7 @@ from config import (
   ALTO,
   ANCHO,
   CAT_ASTEROIDE,
+  CAT_BOLA_FUEGO,
   CAT_NAVE,
   CAT_POWERUP,
   MINI_DOBLE_RADIO,
@@ -27,8 +28,9 @@ from entities.powerup import TipoPowerUp
 
 
 class Nave:
-  def __init__(self, space: pymunk.Space, radio: int = RADIO_NAVE):
+  def __init__(self, space: pymunk.Space, radio: int = RADIO_NAVE, assets=None):
     self.space = space
+    self.assets = assets
     self.radio_base = radio
     self.radio = radio
     # KINEMATIC significa que su posicion la fija el codigo, no la gravedad.
@@ -39,7 +41,7 @@ class Nave:
     self.shape.collision_type = NAVE
     self.shape.filter = pymunk.ShapeFilter(
       categories=CAT_NAVE,
-      mask=CAT_ASTEROIDE | CAT_POWERUP,
+      mask=CAT_ASTEROIDE | CAT_POWERUP | CAT_BOLA_FUEGO,
     )
     # ref enlaza la forma fisica con su objeto de Pygame/Python.
     self.shape.ref = self
@@ -131,7 +133,7 @@ class Nave:
     self.shape.collision_type = NAVE
     self.shape.filter = pymunk.ShapeFilter(
       categories=CAT_NAVE,
-      mask=CAT_ASTEROIDE | CAT_POWERUP,
+      mask=CAT_ASTEROIDE | CAT_POWERUP | CAT_BOLA_FUEGO,
     )
     self.shape.ref = self
     if estaba_en_espacio:
@@ -150,6 +152,14 @@ class Nave:
   def dibujar(self, screen: pygame.Surface) -> None:
     # Pymunk usa floats; Pygame necesita enteros para dibujar con precision.
     pos = (int(self.body.position.x), int(self.body.position.y))
+    sprite = self.assets.obtener_nave(self.radio) if self.assets is not None else None
+    if sprite is not None:
+      if TipoPowerUp.INVENCIBLE in self.efectos_activos:
+        pygame.draw.circle(screen, (80, 200, 255), pos, int(self.radio * 1.4), 2)
+      rotado = pygame.transform.rotozoom(sprite, -math.degrees(self.angulo), 1.0)
+      screen.blit(rotado, rotado.get_rect(center=pos))
+      return
+
     pygame.draw.circle(screen, (40, 140, 255), pos, self.radio)
     pygame.draw.circle(screen, (220, 245, 255), pos, self.radio - 7)
     if TipoPowerUp.INVENCIBLE in self.efectos_activos:
