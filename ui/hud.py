@@ -30,8 +30,10 @@ class HUD:
     hay_boss: bool = False,
     escudo_activo: bool = False,
     porcentaje_acierto: float = 0.0,
+    nivel_disparo: int | None = None,
   ) -> None:
-    nivel_disparo = 1 + puntuacion // PUNTOS_POR_PROYECTIL_EXTRA
+    if nivel_disparo is None:
+      nivel_disparo = 1 + puntuacion // PUNTOS_POR_PROYECTIL_EXTRA
     sufijo_disparo = f"  (Tiro x{nivel_disparo})" if nivel_disparo > 1 else ""
     texto_puntos = self.fuente.render(
       f"Puntos: {puntuacion}{sufijo_disparo}",

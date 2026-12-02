@@ -42,7 +42,11 @@ from core.spawner import Spawner
 from entities.bola_fuego import BolaFuego
 from entities.nave import Nave
 from entities.powerup import PowerUp, TipoPowerUp
+from input.control_state import ControlState
+from input.hand_controller import HandController
+from input.mouse_controller import MouseController
 from ui.hud import HUD
+from ui.menu import MenuInicio
 
 
 def _crear_sfx_hitmarker() -> pygame.mixer.Sound | None:
@@ -105,18 +109,28 @@ def _crear_sfx_explosion_boss() -> pygame.mixer.Sound | None:
 
 
 class Juego:
-  def __init__(self, controller):
+  def __init__(self, controller=None):
     # pygame.init prepara video, reloj, fuentes y el resto de subsistemas.
     pygame.init()
     self.ancho = ANCHO
     self.alto = ALTO
     self.controller = controller
+    self.en_menu = controller is None
+    self.error_menu = ""
     self.screen = pygame.display.set_mode((self.ancho, self.alto))
     pygame.display.set_caption("Space Centinel")
     self.clock = pygame.time.Clock()
     self.fuente = pygame.font.SysFont("Arial", 26)
+    self.fuente_peq = pygame.font.SysFont("Arial", 18)
     self.fuente_grande = pygame.font.SysFont("Arial", 42, bold=True)
     self.hud = HUD(self.fuente)
+    self.menu = MenuInicio(
+      self.fuente_grande,
+      self.fuente,
+      self.fuente_peq,
+      self.ancho,
+      self.alto,
+    )
     self.assets = AssetManager()
     self.sfx_hitmarker = _crear_sfx_hitmarker()
     self.sfx_explosion_boss = _crear_sfx_explosion_boss()
@@ -135,9 +149,11 @@ class Juego:
     self.particulas: list[dict] = []
     self._crear_paredes()
     self.spawner = Spawner()
+    self.control = ControlState(posicion=(self.ancho / 2.0, self.alto / 2.0))
     self.game_over = False
     self.puntuacion = 0
     self.mejor_puntuacion = 0
+    self.bosses_derrotados = 0
     self.disparos_totales = 0
     self.impactos_acertados = 0
     self.tiempo_final = 0.0
@@ -223,6 +239,7 @@ class Juego:
 
     pos = tuple(entidad.body.position)
     if getattr(entidad, "es_boss", False):
+      self.bosses_derrotados += 1
       if self.sfx_explosion_boss is not None:
         self.sfx_explosion_boss.play()
       self._crear_particulas(
@@ -402,16 +419,52 @@ class Juego:
     self.spawner = Spawner()
     self.game_over = False
     self.puntuacion = 0
+    self.bosses_derrotados = 0
     self.disparos_totales = 0
     self.impactos_acertados = 0
     self.tiempo_final = 0.0
     self.tiempo_proximo_hit_laser = 0.0
+
+  def proyectiles_extra_actuales(self) -> int:
+    """Devuelve tiros extra: +1 cada 100 puntos y +1 por cada Boss derrotado."""
+    return (self.puntuacion // PUNTOS_POR_PROYECTIL_EXTRA) + self.bosses_derrotados
 
   def porcentaje_acierto(self) -> float:
     """Devuelve el porcentaje de disparos que han impactado al menos una vez."""
     if self.disparos_totales <= 0:
       return 0.0
     return (self.impactos_acertados / self.disparos_totales) * 100.0
+
+  def seleccionar_controlador(self, modo: str) -> bool:
+    """Inicializa el controlador elegido en el menu inicial."""
+    if self.controller is not None:
+      self.controller.liberar()
+      self.controller = None
+
+    try:
+      if modo == "mano":
+        self.controller = HandController(ancho=self.ancho, alto=self.alto)
+      else:
+        self.controller = MouseController()
+    except RuntimeError as exc:
+      self.error_menu = str(exc)
+      self.en_menu = True
+      return False
+
+    self.error_menu = ""
+    self.en_menu = False
+    self.reiniciar()
+    self.control = self.controller.actualizar([])
+    return True
+
+  def volver_al_menu(self) -> None:
+    """Libera el controlador actual y regresa al menu de seleccion."""
+    if self.controller is not None:
+      self.controller.liberar()
+      self.controller = None
+    self.reiniciar()
+    self.en_menu = True
+    self.error_menu = ""
 
   def _iniciar_musica(self) -> None:
     if not self.ruta_musica.exists() or not pygame.mixer.get_init():
@@ -426,7 +479,8 @@ class Juego:
   def _salir(self) -> None:
     if pygame.mixer.get_init():
       pygame.mixer.music.stop()
-    self.controller.liberar()
+    if self.controller is not None:
+      self.controller.liberar()
     pygame.quit()
     sys.exit(0)
 
@@ -440,10 +494,22 @@ class Juego:
       if evento.type == pygame.KEYDOWN:
         if evento.key == pygame.K_ESCAPE:
           self._salir()
-        if evento.key == pygame.K_r and self.game_over:
-          self.reiniciar()
+        if not self.en_menu and self.game_over:
+          if evento.key == pygame.K_r:
+            self.reiniciar()
+          elif evento.key == pygame.K_m:
+            self.volver_al_menu()
+            return
+
+    if self.en_menu:
+      eleccion = self.menu.gestionar_eventos(eventos, pygame.mouse.get_pos())
+      if eleccion is not None:
+        self.seleccionar_controlador(eleccion)
+      return
+
     # El controlador entrega ControlState al metodo actualizar.
-    self.control = self.controller.actualizar(eventos)
+    if self.controller is not None:
+      self.control = self.controller.actualizar(eventos)
 
   def _actualizar_particulas(self, dt: float) -> None:
     vivas = []
@@ -493,12 +559,11 @@ class Juego:
         )
 
   def actualizar(self) -> None:
-    # Early return: en Game Over no se mueve la nave ni se crea fisica nueva.
-    # Esto congela la partida sin salir del bucle de Pygame.
-    if self.game_over:
+    # Early return: en menu o Game Over no se mueve la nave ni se crea fisica nueva.
+    if self.en_menu or self.game_over:
       return
 
-    proyectiles_extra = self.puntuacion // PUNTOS_POR_PROYECTIL_EXTRA
+    proyectiles_extra = self.proyectiles_extra_actuales()
     nuevos_proyectiles = self.nave.actualizar(
       self.control,
       DT,
@@ -607,9 +672,37 @@ class Juego:
     pygame.draw.line(self.screen, (255, 240, 245), p1, p2, 3)
     pygame.draw.circle(self.screen, (255, 190, 210), p1, 7)
 
+  def _dibujar_vista_camara(self) -> None:
+    if self.controller is None or not hasattr(self.controller, "obtener_vista_previa"):
+      return
+    miniatura = self.controller.obtener_vista_previa(160, 120)
+    if miniatura is None:
+      return
+    x = self.ancho - miniatura.get_width() - 12
+    y = self.alto - miniatura.get_height() - 12
+    self.screen.blit(miniatura, (x, y))
+    if self.control.accion:
+      color_borde = (255, 90, 90)
+    elif self.control.mano_detectada:
+      color_borde = (110, 245, 195)
+    else:
+      color_borde = (130, 145, 170)
+    pygame.draw.rect(
+      self.screen,
+      color_borde,
+      (x - 2, y - 2, miniatura.get_width() + 4, miniatura.get_height() + 4),
+      2,
+    )
+    # Mira en pantalla para facilitar el apuntado con la mano.
+    mx, my = int(self.control.posicion[0]), int(self.control.posicion[1])
+    pygame.draw.circle(self.screen, color_borde, (mx, my), 10, 2)
+    pygame.draw.circle(self.screen, color_borde, (mx, my), 2)
+
   def dibujar(self) -> None:
     self._dibujar_fondo()
-    if not self.game_over:
+    if self.en_menu:
+      self.menu.dibujar(self.screen, pygame.mouse.get_pos(), self.error_menu)
+    elif not self.game_over:
       if TipoPowerUp.RALENTIZAR in self.nave.efectos_activos:
         pygame.draw.rect(self.screen, (130, 105, 235), (0, 0, self.ancho, self.alto), 4)
       for powerup in self.powerups:
@@ -623,6 +716,7 @@ class Juego:
       self._dibujar_laser()
       self.nave.dibujar(self.screen)
       self._dibujar_particulas()
+      self._dibujar_vista_camara()
 
       hay_boss = any(getattr(a, "es_boss", False) for a in self.asteroides)
       self.hud.dibujar(
@@ -634,6 +728,7 @@ class Juego:
         hay_boss=hay_boss,
         escudo_activo=self.nave.escudo_activo,
         porcentaje_acierto=self.porcentaje_acierto(),
+        nivel_disparo=1 + self.proyectiles_extra_actuales(),
       )
     else:
       titulo = self.fuente_grande.render("GAME OVER", True, (255, 90, 90))
@@ -648,7 +743,7 @@ class Juego:
         (235, 245, 255),
       )
       reinicio = self.fuente.render(
-        "Pulsa R para reiniciar",
+        "Pulsa R para reiniciar   |   M para menú",
         True,
         (140, 220, 255),
       )
@@ -662,7 +757,8 @@ class Juego:
 
   def ejecutar(self) -> None:
     self._iniciar_musica()
-    self.control = self.controller.actualizar([])
+    if not self.en_menu and self.controller is not None:
+      self.control = self.controller.actualizar([])
     while True:
       self.gestionar_eventos()
       self.actualizar()
