@@ -6,7 +6,7 @@ Este documento describe la función de cada carpeta y fichero del repositorio.
 
 | Fichero | Función |
 | :--- | :--- |
-| `main.py` | Punto de entrada del juego. Crea el controlador de entrada (`MouseController`), instancia `Juego` y arranca el bucle principal. |
+| `main.py` | Punto de entrada del juego. Instancia `Juego()` y abre el menú inicial para elegir entre ratón o cámara. |
 | `config.py` | Centraliza todas las constantes globales: tamaño de ventana (`ANCHO`, `ALTO`), `FPS`, `DT`, velocidades, radios, duraciones de poderes, parámetros de puntuación, escalado del Boss (`×1.5`), volumen de audio y categorías/tipos de colisión de Pymunk. |
 | `requirements.txt` | Lista las dependencias del proyecto (`pygame==2.6.1`, `pymunk==7.3.1`). |
 | `README.md` | Documentación principal con requisitos, comandos de ejecución, controles, poderes y reglas técnicas de Pymunk. |
@@ -47,17 +47,25 @@ Este documento describe la función de cada carpeta y fichero del repositorio.
 
 | Fichero | Función |
 | :--- | :--- |
-| `input/__init__.py` | Exporta los tipos del paquete de entrada. |
+| `input/__init__.py` | Exporta los tipos del paquete de entrada (`InputController`, `ControlState`, `MouseController`, `HandController`). |
 | `input/control_state.py` | `ControlState`: dataclass normalizado con posición de apuntado, acción de disparo, detección de mano y vector de movimiento normalizado. |
-| `input/base_controller.py` | `InputController`: clase base abstracta (patrón Strategy) con `actualizar()` y `liberar()` para intercambiar ratón por cámara (MediaPipe) sin tocar `Juego`. |
+| `input/base_controller.py` | `InputController`: clase base abstracta (patrón Strategy) con `actualizar()` y `liberar()` para intercambiar ratón por cámara sin tocar `Juego`. |
 | `input/mouse_controller.py` | `MouseController`: traduce teclado (WASD normalizado en diagonales) y ratón (posición + clic izquierdo) en `ControlState`. |
+| `input/hand_controller.py` | `HandController`: usa OpenCV y MediaPipe Tasks (`HandLandmarker`) para apuntar con la palma, disparar cerrando la mano o haciendo pinza, mover con WASD y ofrecer miniatura de cámara en tiempo real. |
+
+## `models/` — Modelos de visión artificial
+
+| Fichero | Función |
+| :--- | :--- |
+| `models/hand_landmarker.task` | Modelo oficial de MediaPipe Tasks utilizado por `HandController` para detectar los 21 puntos de la mano en tiempo real. |
 
 ## `ui/` — Interfaz en pantalla
 
 | Fichero | Función |
 | :--- | :--- |
 | `ui/__init__.py` | Inicializador del paquete de interfaz. |
-| `ui/hud.py` | `HUD`: dibuja puntuación, nivel de disparo (`Tiro xN`), cronómetro, porcentaje de acierto, estado del escudo de 1 hit, temporizadores de poderes activos y aviso/cuenta atrás del Boss. |
+| `ui/menu.py` | `MenuInicio`: pantalla de inicio interactiva para elegir entre control por Ratón + WASD o control por Mano (Cámara), con soporte de clic/teclado y aviso de error si no hay cámara. |
+| `ui/hud.py` | `HUD`: dibuja puntuación, nivel de disparo (`Tiro xN` por cada 100 pts y cada Boss derrotado), cronómetro, porcentaje de acierto, estado del escudo de 1 hit, temporizadores de poderes activos y aviso/cuenta atrás del Boss. |
 
 ## `tests/` — Pruebas automatizadas
 

@@ -27,6 +27,7 @@ from entities.nave import Nave
 from entities.powerup import PowerUp, TipoPowerUp
 from entities.proyectil import Proyectil
 from input.control_state import ControlState
+from input.hand_controller import HandController
 from input.mouse_controller import MouseController
 
 
@@ -511,6 +512,81 @@ class GameplayTests(unittest.TestCase):
     self.assertEqual(juego.disparos_totales, 0)
     self.assertEqual(juego.impactos_acertados, 0)
     self.assertEqual(juego.porcentaje_acierto(), 0.0)
+
+  def test_defeating_boss_grants_plus_one_projectile_per_shot(self):
+    juego = Juego(MouseController())
+    boss = AsteroideBoss(juego.space, 800, 600, posicion=(300, 250), vida=1)
+    juego.asteroides.append(boss)
+
+    proy = Proyectil(juego.space, (300, 250), 0)
+    juego.al_disparar_asteroide(FakeArbiter(proy.shape, boss.shape), juego.space, None)
+    self.assertFalse(boss.viva)
+    self.assertEqual(juego.bosses_derrotados, 1)
+    self.assertEqual(juego.proyectiles_extra_actuales(), 1)
+
+    juego.control = ControlState(posicion=(700, 300), accion=True)
+    juego.actualizar()
+    self.assertEqual(len(juego.proyectiles), 2)
+
+    juego.reiniciar()
+    self.assertEqual(juego.bosses_derrotados, 0)
+    self.assertEqual(juego.proyectiles_extra_actuales(), 0)
+
+  def test_hand_controller_landmark_aim_and_gestures(self):
+    class Punto:
+      def __init__(self, x, y):
+        self.x = x
+        self.y = y
+
+    # Mano abierta centrada (puntas lejos de la muneca y pulgar separado del indice).
+    abierta = [Punto(0.5, 0.8)] * 21
+    abierta[0] = Punto(0.5, 0.85)  # muneca
+    abierta[4] = Punto(0.30, 0.55)  # pulgar
+    abierta[9] = Punto(0.50, 0.50)  # centro de palma
+    for punta, pip in ((8, 6), (12, 10), (16, 14), (20, 18)):
+      abierta[pip] = Punto(0.5, 0.55)
+      abierta[punta] = Punto(0.5, 0.25)
+
+    pos = HandController.extraer_posicion(abierta, 800, 600)
+    self.assertAlmostEqual(pos[0], 400.0, places=1)
+    self.assertAlmostEqual(pos[1], 300.0, places=1)
+    self.assertFalse(HandController.detectar_disparo(abierta))
+
+    # Pinza (pulgar junto al indice) dispara.
+    pinza = list(abierta)
+    pinza[4] = Punto(0.50, 0.27)
+    pinza[8] = Punto(0.51, 0.26)
+    self.assertTrue(HandController.detectar_disparo(pinza))
+
+    # Puno cerrado (puntas mas cerca de la muneca que los PIP) dispara.
+    puno = list(abierta)
+    for punta, pip in ((8, 6), (12, 10), (16, 14), (20, 18)):
+      puno[pip] = Punto(0.5, 0.50)
+      puno[punta] = Punto(0.5, 0.70)
+    self.assertTrue(HandController.detectar_disparo(puno))
+
+  def test_start_menu_selects_mouse_or_handles_missing_camera_gracefully(self):
+    juego = Juego()
+    self.assertTrue(juego.en_menu)
+    self.assertIsNone(juego.controller)
+
+    # Error al abrir camara mantiene el menu abierto y muestra mensaje.
+    with patch("core.game.HandController", side_effect=RuntimeError("Sin cámara")):
+      ok = juego.seleccionar_controlador("mano")
+    self.assertFalse(ok)
+    self.assertTrue(juego.en_menu)
+    self.assertIn("Sin cámara", juego.error_menu)
+
+    # Elegir raton arranca la partida con MouseController.
+    with (
+      patch("pygame.mouse.get_pos", return_value=(400, 300)),
+      patch("pygame.mouse.get_pressed", return_value=(False, False, False)),
+      patch("pygame.key.get_pressed", return_value=FakeKeys(set())),
+    ):
+      ok_raton = juego.seleccionar_controlador("raton")
+    self.assertTrue(ok_raton)
+    self.assertFalse(juego.en_menu)
+    self.assertIsInstance(juego.controller, MouseController)
 
 
 if __name__ == "__main__":

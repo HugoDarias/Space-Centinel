@@ -47,23 +47,27 @@ python -m unittest discover -s tests
 
 Controles:
 
-- **W/A/S/D:** mueve la nave arriba, izquierda, abajo y derecha;
-- **Ratón:** apunta la nave hacia el cursor;
-- **Clic izquierdo:** dispara una vez por pulsacion; suelta para recargar;
+- **Menú inicial:** elige entre **[1] Control por Ratón + WASD** o **[2] Control por Mano (Cámara)** con clic, teclas `1`/`2` o flechas + `Enter`.
+- **W/A/S/D:** mueve la nave arriba, izquierda, abajo y derecha (en ambos modos);
+- **Modo Ratón:** apunta con el cursor y dispara con clic izquierdo (suelta para recargar);
+- **Modo Mano (Cámara):** apunta con el centro de la palma y dispara cerrando la mano o haciendo pinza (pulgar + índice); abre la mano para recargar;
 - **R:** reinicia despues de una colision;
+- **M (en Game Over):** vuelve al menú inicial para cambiar de controlador;
 - **Escape:** sale del juego.
 
 ## Arquitectura
 
 ```text
-main.py               Crea el controlador y ejecuta Juego.
+main.py               Arranca Juego (que abre el menú inicial de control).
 config.py             Constantes de ventana, FPS, puntuacion, Boss, audio y colisiones.
-input/                Entrada normalizada mediante ControlState.
+input/                Entrada normalizada: ControlState, MouseController y HandController.
 entities/             Nave, asteroides, AsteroideBoss, BolaFuego, proyectiles y poderes.
 core/assets.py        Carga unica, limpieza de transparencia y cache de sprites.
 core/game.py          Bucle, Pymunk, puntuacion, musica MP3, SFX, particulas y renderizado.
 core/spawner.py       Aparicion progresiva de asteroides, Boss cada 15s y poderes.
-ui/hud.py             Puntuacion, cronometro, aviso de Boss y poderes activos.
+models/               Modelo MediaPipe Tasks (hand_landmarker.task) para HandController.
+ui/hud.py             Puntuacion, porcentaje de acierto, cronometro, Boss y poderes.
+ui/menu.py            Menu inicial para elegir entre Raton o Mano (Camara).
 ```
 
 ## Flujo de una partida
@@ -88,8 +92,8 @@ ui/hud.py             Puntuacion, cronometro, aviso de Boss y poderes activos.
 - **Asteroide Boss (cada 15 s):** aparece un asteroide de mayor tamaño con barra de
   vida y aura roja, que patrulla dentro de la pantalla hasta ser destruido.
   - Empieza con **10 impactos** (`VIDA_BOSS = 10`) y en cada nueva aparición **multiplica por 1.5 su vida y su frecuencia de disparo** de bolas de fuego rojas (`bolas_fuego.jpg`).
-  - Otorga **+10 puntos** al derrotarlo y reproduce una explosión suave.
-- **Mejora de disparo por puntos:** cada **100 puntos** la nave dispara **+1 proyectil adicional** por disparo en abanico.
+  - Otorga **+10 puntos**, una **mejora permanente de +1 proyectil por disparo** durante la partida y reproduce una explosión suave al derrotarlo.
+- **Mejora de disparo por puntos y Boss:** cada **100 puntos** y cada **Boss eliminado** la nave suma **+1 proyectil adicional** por disparo en abanico.
 - **Poderes disponibles:**
   - **I - Invencible (5 s):** destruye asteroides al tocarlos sin perder.
   - **D - Mini + doble tiro (8 s):** reduce la hitbox de la nave y suma un proyectil extra por disparo.
